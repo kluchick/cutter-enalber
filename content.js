@@ -1,3 +1,10 @@
+// Prevent multiple script execution
+(function() {
+if (window.cutterExtensionLoaded) {
+  return;
+}
+window.cutterExtensionLoaded = true;
+
 // How to test: 
 // 1. Open Cutter list page
 // 2. Select environment in "Filter by BUOY Env" field (e.g., "BEACON | TCB-PERF2")
@@ -5,7 +12,7 @@
 // 4. Check console for server names that would be activated
 //
 // Configuration
-const LEASE_DURATION_HOURS = 1; // allowed values: 1, 2, 4, 8, 16, 24, 48, 72, 96, 120
+const LEASE_DURATION_HOURS = 1; // Legacy: now lease duration is controlled by UI input (1-24 hours)
 const POWER_ENDPOINT = "/power";
 
 // TESTING MODE: Limit Enable All to only 2 servers with "tcb" in name
@@ -25,7 +32,7 @@ function setStartingUI(btn) {
     const parent = btn.parentElement;
     if (!parent) return;
     btn.remove();
-    parent.textContent = "Starting…";
+    parent.textContent = "Working…";
   } catch {}
 }
 
@@ -96,17 +103,30 @@ function parseEnvironmentsFallback(jsObjectStr) {
 
 // Get selected environment from the datalist input
 function getSelectedEnvironment() {
-  const environmentInput = document.getElementById('environment_input');
-  const value = environmentInput ? environmentInput.value.trim() : '';
-  return value;
+  try {
+    const environmentInput = document.getElementById('environment_input');
+    if (!environmentInput) return '';
+    const value = environmentInput.value ? environmentInput.value.trim() : '';
+    return value;
+  } catch (e) {
+    console.warn('Error getting selected environment:', e);
+    return '';
+  }
 }
 
 // Create and manage UI buttons for Enable/Disable All
 function createActionButtons() {
-  const environmentInput = document.getElementById('environment_input');
-  if (!environmentInput) return;
+  try {
+    const environmentInput = document.getElementById('environment_input');
+    if (!environmentInput) return;
 
-  // Remove existing buttons if they exist
+  // Remove existing buttons and wrapper if they exist
+  const existingWrapper = document.getElementById('cutter_extension_wrapper');
+  if (existingWrapper) {
+    existingWrapper.remove();
+  }
+  
+  // Also remove any standalone button container that might exist
   const existingContainer = document.getElementById('cutter_extension_buttons');
   if (existingContainer) {
     existingContainer.remove();
@@ -119,17 +139,42 @@ function createActionButtons() {
   const buttonContainer = document.createElement('div');
   buttonContainer.id = 'cutter_extension_buttons';
   buttonContainer.style.cssText = `
-    margin-top: 10px;
     display: flex !important;
-    gap: 10px;
-    justify-content: flex-end;
-    width: 100%;
+    gap: 5px;
+    align-items: center;
     z-index: 1000;
+  `;
+
+  // Create lease duration input
+  const leaseInput = document.createElement('input');
+  leaseInput.type = 'number';
+  leaseInput.id = 'cutter_lease_duration';
+  leaseInput.value = '2';
+  leaseInput.min = '1';
+  leaseInput.max = '24';
+  leaseInput.title = 'Lease duration in hours';
+  leaseInput.style.cssText = `
+    width: 50px !important;
+    padding: 6px 8px !important;
+    border: 1px solid #ccc !important;
+    border-radius: 4px !important;
+    font-size: 14px !important;
+    text-align: center !important;
+    margin-right: 5px !important;
+  `;
+
+  // Create hours label
+  const hoursLabel = document.createElement('span');
+  hoursLabel.textContent = 'h';
+  hoursLabel.style.cssText = `
+    font-size: 14px !important;
+    color: #666 !important;
+    margin-right: 5px !important;
   `;
 
   // Create Enable All button
   const enableButton = document.createElement('button');
-  enableButton.textContent = 'Enable All';
+  enableButton.textContent = 'Start All';
   enableButton.style.cssText = `
     background-color: #28a745 !important;
     color: white !important;
@@ -146,7 +191,7 @@ function createActionButtons() {
 
   // Create Disable All button
   const disableButton = document.createElement('button');
-  disableButton.textContent = 'Disable All';
+  disableButton.textContent = 'Stop All';
   disableButton.style.cssText = `
     background-color: #dc3545 !important;
     color: white !important;
@@ -161,23 +206,36 @@ function createActionButtons() {
   disableButton.onmouseout = () => disableButton.style.backgroundColor = '#dc3545';
   disableButton.onclick = () => handleDisableAll();
 
-  // Add buttons to container
+  // Add elements to container
+  buttonContainer.appendChild(leaseInput);
+  buttonContainer.appendChild(hoursLabel);
   buttonContainer.appendChild(enableButton);
   buttonContainer.appendChild(disableButton);
 
-  // Try multiple insertion strategies
-  const parentDiv = environmentInput.parentElement;
-  if (parentDiv) {
-    parentDiv.appendChild(buttonContainer);
+  // Insert buttons positioned under the environment dropdown
+  // Find the parent container of the environment input to insert after it
+  const inputParent = environmentInput.parentElement;
+  if (inputParent) {
+    // Create wrapper to position buttons correctly below the input
+    const buttonWrapper = document.createElement('div');
+    buttonWrapper.id = 'cutter_extension_wrapper';
+    buttonWrapper.style.cssText = `
+      display: flex !important;
+      justify-content: flex-end !important;
+      width: 100% !important;
+      margin-top: 5px !important;
+      margin-right: 0 !important;
+    `;
+    buttonWrapper.appendChild(buttonContainer);
+    
+    // Insert wrapper after the input's parent container
+    inputParent.insertAdjacentElement('afterend', buttonWrapper);
   } else {
-    // Fallback: try inserting in monthly_spend div
-    const monthlySpendDiv = document.querySelector('.monthly_spend');
-    if (monthlySpendDiv) {
-      monthlySpendDiv.appendChild(buttonContainer);
-    } else {
-      // Last resort: insert after environment input directly
-      environmentInput.insertAdjacentElement('afterend', buttonContainer);
-    }
+    // Fallback: insert after environment input directly
+    environmentInput.insertAdjacentElement('afterend', buttonContainer);
+  }
+  } catch (e) {
+    console.warn('Error creating action buttons:', e);
   }
 }
 
@@ -298,6 +356,19 @@ async function powerOnServer(instanceId, serverName, environmentName, leaseHours
   return { instanceId, serverName, environmentName, ok: true };
 }
 
+// Get lease duration from input field
+function getLeaseDuration() {
+  const leaseInput = document.getElementById('cutter_lease_duration');
+  if (leaseInput && leaseInput.value) {
+    const duration = parseInt(leaseInput.value);
+    // Validate: allow all values from 1 to 24 hours
+    if (duration >= 1 && duration <= 24) {
+      return duration;
+    }
+  }
+  return 2; // Default fallback
+}
+
 // Handle Enable All button click
 async function handleEnableAll() {
   const selectedEnvironment = getSelectedEnvironment();
@@ -306,7 +377,8 @@ async function handleEnableAll() {
     return;
   }
 
-  console.log(`Enabling all servers in "${selectedEnvironment}"...`);
+  const leaseDuration = getLeaseDuration();
+  console.log(`Enabling all servers in "${selectedEnvironment}" for ${leaseDuration}h...`);
   
   const targets = await collectTargetsWithRetry();
   if (targets.length === 0) {
@@ -321,7 +393,7 @@ async function handleEnableAll() {
 
   // Execute power-on for all targets (real HTTP requests)
   const promises = targets.map(({ instanceId, serverName, environmentName }) =>
-    powerOnServer(instanceId, serverName, environmentName, LEASE_DURATION_HOURS)
+    powerOnServer(instanceId, serverName, environmentName, leaseDuration)
       .then(r => { 
         console.log(`✓ ${serverName}`); 
         return r; 
@@ -333,7 +405,7 @@ async function handleEnableAll() {
   );
 
   await Promise.allSettled(promises);
-  console.log(`Completed enabling ${targets.length} server(s) with ${LEASE_DURATION_HOURS}h lease duration.`);
+  console.log(`Completed enabling ${targets.length} server(s) with ${leaseDuration}h lease duration.`);
 }
 
 // Handle Disable All button click  
@@ -585,3 +657,5 @@ async function runParallelPowerOnWithEnvironmentFilter() {
   await Promise.allSettled(promises);
   console.log(`Completed enabling ${targets.length} server(s) with ${LEASE_DURATION_HOURS}h lease duration.`);
 }
+
+})(); // End of IIFE wrapper
