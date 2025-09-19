@@ -318,9 +318,9 @@ async function handleDisableAll() {
   // UI feedback
   runningTargets.forEach(({ btn }) => setStartingUI(btn));
 
-  // Execute power-off for all targets (similar to power-on but for running servers)
+  // Execute power-off for all targets (real HTTP requests)
   const promises = runningTargets.map(({ instanceId, serverName, environmentName }) =>
-    logPowerOffServer(instanceId, serverName, environmentName)
+    powerOffServer(instanceId, serverName, environmentName)
       .then(r => { 
         console.log(`✓ ${serverName} (disabled)`); 
         return r; 
@@ -335,8 +335,42 @@ async function handleDisableAll() {
   console.log(`Completed disabling ${runningTargets.length} server(s).`);
 }
 
-// TEST MODE: Log power-off action
-async function logPowerOffServer(instanceId, serverName, environmentName) {
+// REAL MODE: Send actual power-off request
+async function powerOffServer(instanceId, serverName, environmentName) {
+  const body = toParams({
+    instance_id: instanceId,
+    action: "OFF"
+  });
+
+  const resp = await fetch(new URL(POWER_ENDPOINT, location.origin).toString(), {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "HX-Request": "true",
+      "HX-Target": instanceId,
+      "HX-Current-URL": location.href,
+      "X-Requested-With": "XMLHttpRequest"
+    },
+    body
+  });
+
+  const text = await resp.text();
+
+  // Replace the row DOM the same way htmx would (hx-swap="outerHTML")
+  const row = document.getElementById(instanceId);
+  if (row && text && resp.ok) {
+    try {
+      row.outerHTML = text;
+    } catch (e) {
+      console.warn(`DOM replace failed for ${instanceId}:`, e);
+    }
+  }
+
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status} for ${instanceId}: ${text.slice(0, 200)}`);
+  }
+
   return { instanceId, serverName, environmentName, ok: true };
 }
 
