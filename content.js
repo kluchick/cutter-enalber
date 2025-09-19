@@ -8,6 +8,11 @@
 const LEASE_DURATION_HOURS = 1; // allowed values: 1, 2, 4, 8, 16, 24, 48, 72, 96, 120
 const POWER_ENDPOINT = "/power";
 
+// TESTING MODE: Limit Enable All to only 2 servers with "tcb" in name
+const TESTING_MODE = true;
+const TEST_FILTER = "tcb";
+const TEST_SERVER_LIMIT = 2;
+
 // Utilities
 function toParams(obj) {
   const p = new URLSearchParams();
@@ -253,8 +258,43 @@ function getServerNamesForEnvironment(environmentName) {
   return [];
 }
 
-// TEST MODE: Instead of sending requests, log server names to console
-async function logPowerOnServer(instanceId, serverName, environmentName, leaseHours) {
+// REAL MODE: Send actual power-on request
+async function powerOnServer(instanceId, serverName, environmentName, leaseHours) {
+  const body = toParams({
+    lease_duration: leaseHours,
+    instance_id: instanceId,
+    action: "ON"
+  });
+
+  const resp = await fetch(new URL(POWER_ENDPOINT, location.origin).toString(), {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "HX-Request": "true",
+      "HX-Target": instanceId,
+      "HX-Current-URL": location.href,
+      "X-Requested-With": "XMLHttpRequest"
+    },
+    body
+  });
+
+  const text = await resp.text();
+
+  // Replace the row DOM the same way htmx would (hx-swap="outerHTML")
+  const row = document.getElementById(instanceId);
+  if (row && text && resp.ok) {
+    try {
+      row.outerHTML = text;
+    } catch (e) {
+      console.warn(`DOM replace failed for ${instanceId}:`, e);
+    }
+  }
+
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status} for ${instanceId}: ${text.slice(0, 200)}`);
+  }
+
   return { instanceId, serverName, environmentName, ok: true };
 }
 
@@ -279,9 +319,9 @@ async function handleEnableAll() {
   // UI feedback
   targets.forEach(({ btn }) => setStartingUI(btn));
 
-  // Execute power-on for all targets
+  // Execute power-on for all targets (real HTTP requests)
   const promises = targets.map(({ instanceId, serverName, environmentName }) =>
-    logPowerOnServer(instanceId, serverName, environmentName, LEASE_DURATION_HOURS)
+    powerOnServer(instanceId, serverName, environmentName, LEASE_DURATION_HOURS)
       .then(r => { 
         console.log(`✓ ${serverName}`); 
         return r; 
@@ -434,7 +474,7 @@ function collectTargetsWithEnvironmentFilter() {
     console.log(`No servers found for environment: ${selectedEnvironment}`);
     return [];
   }
-  
+
   // Select only "stopped" rows with Power On buttons
   const btns = Array.from(document.querySelectorAll('button.button-power-on[id$="_power_button"]'));
 
@@ -452,12 +492,22 @@ function collectTargetsWithEnvironmentFilter() {
     return { btn, instanceId, serverName, environmentName: selectedEnvironment };
   });
 
-  const targets = allTargets.filter(t => {
+  let targets = allTargets.filter(t => {
     if (!t.instanceId || !t.serverName) return false;
     
     // Filter by server names defined in the selected environment
     return allowedServerNames.includes(t.serverName);
   });
+
+  // TESTING MODE: Apply additional filtering for Enable All
+  if (TESTING_MODE) {
+    const tcbTargets = targets.filter(t => t.serverName.includes(TEST_FILTER));
+    if (tcbTargets.length > 0) {
+      targets = tcbTargets.slice(0, TEST_SERVER_LIMIT);
+      console.log(`TESTING MODE: Limited to ${targets.length} servers with "${TEST_FILTER}" in name:`, 
+        targets.map(t => t.serverName));
+    }
+  }
 
   return targets;
 }
@@ -521,7 +571,7 @@ async function runParallelPowerOnWithEnvironmentFilter() {
   targets.forEach(({ btn }) => setStartingUI(btn));
 
   const promises = targets.map(({ instanceId, serverName, environmentName }) =>
-    logPowerOnServer(instanceId, serverName, environmentName, LEASE_DURATION_HOURS)
+    powerOnServer(instanceId, serverName, environmentName, LEASE_DURATION_HOURS)
       .then(r => { 
         console.log(`✓ ${serverName}`); 
         return r; 
@@ -533,5 +583,5 @@ async function runParallelPowerOnWithEnvironmentFilter() {
   );
 
   await Promise.allSettled(promises);
-  console.log(`Completed test run for ${targets.length} server(s) with ${LEASE_DURATION_HOURS}h lease duration.`);
+  console.log(`Completed enabling ${targets.length} server(s) with ${LEASE_DURATION_HOURS}h lease duration.`);
 }
