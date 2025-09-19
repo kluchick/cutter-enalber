@@ -31,7 +31,7 @@ const CONFIG = {
   MAX_LEASE_HOURS: 24,
   
   // Testing Mode Configuration
-  TESTING_MODE: true,
+  TESTING_MODE: false,
   TEST_FILTER: 'tcb',
   TEST_SERVER_LIMIT: 2,
   
