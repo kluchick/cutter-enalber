@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Cutter Auto Power On (Environment Filtered)",
+  "version": "1.0.0",
+  "description": "Turns on stopped servers filtered by environment name in parallel, without popups.",
+  "permissions": ["scripting", "activeTab", "cookies"],
+  "host_permissions": ["https://cutter.tideworks.io/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Power ON servers by environment" }
+}
