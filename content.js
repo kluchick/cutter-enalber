@@ -96,6 +96,110 @@ function getSelectedEnvironment() {
   return value;
 }
 
+// Create and manage UI buttons for Enable/Disable All
+function createActionButtons() {
+  const environmentInput = document.getElementById('environment_input');
+  if (!environmentInput) return;
+
+  // Remove existing buttons if they exist
+  const existingContainer = document.getElementById('cutter_extension_buttons');
+  if (existingContainer) {
+    existingContainer.remove();
+  }
+
+  const selectedEnv = getSelectedEnvironment();
+  if (!selectedEnv) return; // No buttons if no environment selected
+
+  // Create container for buttons
+  const buttonContainer = document.createElement('div');
+  buttonContainer.id = 'cutter_extension_buttons';
+  buttonContainer.style.cssText = `
+    margin-top: 10px;
+    display: flex !important;
+    gap: 10px;
+    justify-content: flex-end;
+    width: 100%;
+    z-index: 1000;
+  `;
+
+  // Create Enable All button
+  const enableButton = document.createElement('button');
+  enableButton.textContent = 'Enable All';
+  enableButton.style.cssText = `
+    background-color: #28a745 !important;
+    color: white !important;
+    border: none !important;
+    padding: 8px 16px !important;
+    border-radius: 4px !important;
+    cursor: pointer !important;
+    font-size: 14px !important;
+    font-weight: bold !important;
+  `;
+  enableButton.onmouseover = () => enableButton.style.backgroundColor = '#218838';
+  enableButton.onmouseout = () => enableButton.style.backgroundColor = '#28a745';
+  enableButton.onclick = () => handleEnableAll();
+
+  // Create Disable All button
+  const disableButton = document.createElement('button');
+  disableButton.textContent = 'Disable All';
+  disableButton.style.cssText = `
+    background-color: #dc3545 !important;
+    color: white !important;
+    border: none !important;
+    padding: 8px 16px !important;
+    border-radius: 4px !important;
+    cursor: pointer !important;
+    font-size: 14px !important;
+    font-weight: bold !important;
+  `;
+  disableButton.onmouseover = () => disableButton.style.backgroundColor = '#c82333';
+  disableButton.onmouseout = () => disableButton.style.backgroundColor = '#dc3545';
+  disableButton.onclick = () => handleDisableAll();
+
+  // Add buttons to container
+  buttonContainer.appendChild(enableButton);
+  buttonContainer.appendChild(disableButton);
+
+  // Try multiple insertion strategies
+  const parentDiv = environmentInput.parentElement;
+  if (parentDiv) {
+    parentDiv.appendChild(buttonContainer);
+  } else {
+    // Fallback: try inserting in monthly_spend div
+    const monthlySpendDiv = document.querySelector('.monthly_spend');
+    if (monthlySpendDiv) {
+      monthlySpendDiv.appendChild(buttonContainer);
+    } else {
+      // Last resort: insert after environment input directly
+      environmentInput.insertAdjacentElement('afterend', buttonContainer);
+    }
+  }
+}
+
+// Monitor environment input changes
+function setupEnvironmentMonitoring() {
+  const environmentInput = document.getElementById('environment_input');
+  if (!environmentInput) return;
+
+  // Update buttons when input changes
+  environmentInput.addEventListener('input', () => {
+    setTimeout(createActionButtons, 100); // Small delay to ensure value is updated
+  });
+
+  // Update buttons when input loses focus (for manual typing)
+  environmentInput.addEventListener('blur', () => {
+    setTimeout(createActionButtons, 100);
+  });
+
+  // Update buttons when dropdown selection changes
+  environmentInput.addEventListener('change', () => {
+    setTimeout(createActionButtons, 100);
+  });
+
+  // Initial button creation
+  createActionButtons();
+}
+
 // Get the environments object from the page (defined in JavaScript)
 function getEnvironmentsObject() {
   try {
@@ -152,6 +256,132 @@ function getServerNamesForEnvironment(environmentName) {
 // TEST MODE: Instead of sending requests, log server names to console
 async function logPowerOnServer(instanceId, serverName, environmentName, leaseHours) {
   return { instanceId, serverName, environmentName, ok: true };
+}
+
+// Handle Enable All button click
+async function handleEnableAll() {
+  const selectedEnvironment = getSelectedEnvironment();
+  if (!selectedEnvironment) {
+    console.log('No environment selected');
+    return;
+  }
+
+  console.log(`Enabling all servers in "${selectedEnvironment}"...`);
+  
+  const targets = await collectTargetsWithRetry();
+  if (targets.length === 0) {
+    console.log('No stopped servers found to enable');
+    return;
+  }
+
+  console.log(`Found ${targets.length} stopped server(s) that will be powered on:`);
+  
+  // UI feedback
+  targets.forEach(({ btn }) => setStartingUI(btn));
+
+  // Execute power-on for all targets
+  const promises = targets.map(({ instanceId, serverName, environmentName }) =>
+    logPowerOnServer(instanceId, serverName, environmentName, LEASE_DURATION_HOURS)
+      .then(r => { 
+        console.log(`✓ ${serverName}`); 
+        return r; 
+      })
+      .catch(err => { 
+        console.error(`✗ ${serverName}`, err); 
+        return { instanceId, serverName, environmentName, ok: false, error: err.message }; 
+      })
+  );
+
+  await Promise.allSettled(promises);
+  console.log(`Completed enabling ${targets.length} server(s) with ${LEASE_DURATION_HOURS}h lease duration.`);
+}
+
+// Handle Disable All button click  
+async function handleDisableAll() {
+  const selectedEnvironment = getSelectedEnvironment();
+  if (!selectedEnvironment) {
+    console.log('No environment selected');
+    return;
+  }
+
+  console.log(`Disabling all servers in "${selectedEnvironment}"...`);
+  
+  // Find running servers (button-power-off class)
+  const runningTargets = collectRunningTargetsWithEnvironmentFilter();
+  if (runningTargets.length === 0) {
+    console.log('No running servers found to disable');
+    return;
+  }
+
+  console.log(`Found ${runningTargets.length} running server(s) that will be powered off:`);
+  
+  // UI feedback
+  runningTargets.forEach(({ btn }) => setStartingUI(btn));
+
+  // Execute power-off for all targets (similar to power-on but for running servers)
+  const promises = runningTargets.map(({ instanceId, serverName, environmentName }) =>
+    logPowerOffServer(instanceId, serverName, environmentName)
+      .then(r => { 
+        console.log(`✓ ${serverName} (disabled)`); 
+        return r; 
+      })
+      .catch(err => { 
+        console.error(`✗ ${serverName}`, err); 
+        return { instanceId, serverName, environmentName, ok: false, error: err.message }; 
+      })
+  );
+
+  await Promise.allSettled(promises);
+  console.log(`Completed disabling ${runningTargets.length} server(s).`);
+}
+
+// TEST MODE: Log power-off action
+async function logPowerOffServer(instanceId, serverName, environmentName) {
+  return { instanceId, serverName, environmentName, ok: true };
+}
+
+// Collect running servers for disable functionality
+function collectRunningTargetsWithEnvironmentFilter() {
+  const selectedEnvironment = getSelectedEnvironment();
+  
+  if (!selectedEnvironment) {
+    console.log('No environment selected in the filter field. Please select an environment first.');
+    return [];
+  }
+  
+  // Get list of server names for the selected environment
+  const allowedServerNames = getServerNamesForEnvironment(selectedEnvironment);
+  
+  if (allowedServerNames.length === 0) {
+    console.log(`No servers found for environment: ${selectedEnvironment}`);
+    return [];
+  }
+
+  // Select only "running" rows with Power Off buttons
+  const btns = Array.from(document.querySelectorAll('button.button-power-off[id$="_power_button"]'));
+
+  const allTargets = btns.map((btn) => {
+    const hxGet = btn.getAttribute("hx-get") || "";
+    let instanceId = null;
+    const m = hxGet.match(/\/power\/([^/?#\s]+)/);
+    if (m) instanceId = m[1];
+    if (!instanceId) instanceId = btn.id.replace(/_power_button$/, "");
+    
+    // Find the server row to get server name
+    const row = btn.closest('tr.server-row');
+    const serverName = row ? row.getAttribute('name') : '';
+    
+    return { btn, instanceId, serverName, environmentName: selectedEnvironment };
+  });
+
+  const targets = allTargets.filter(t => {
+    if (!t.instanceId || !t.serverName) return false;
+    
+    // Filter by server names defined in the selected environment
+    return allowedServerNames.includes(t.serverName);
+  });
+
+  return targets;
 }
 
 function collectTargetsWithEnvironmentFilter() {
@@ -223,7 +453,25 @@ async function collectTargetsWithRetry(maxRetries = 3) {
   return [];
 }
 
-(async function runParallelPowerOnWithEnvironmentFilter() {
+// Initialize the extension - setup UI monitoring instead of immediate execution
+(function initializeCutterExtension() {
+  try {
+    // Wait for DOM to be ready, then setup monitoring
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => {
+        setTimeout(setupEnvironmentMonitoring, 500);
+      });
+    } else {
+      // DOM is already ready
+      setTimeout(setupEnvironmentMonitoring, 500);
+    }
+  } catch (e) {
+    console.error("Fatal script error:", e);
+  }
+})();
+
+// Legacy function for direct extension icon usage (if needed)
+async function runParallelPowerOnWithEnvironmentFilter() {
   const targets = await collectTargetsWithRetry();
   
   if (targets.length === 0) {
@@ -252,4 +500,4 @@ async function collectTargetsWithRetry(maxRetries = 3) {
 
   await Promise.allSettled(promises);
   console.log(`Completed test run for ${targets.length} server(s) with ${LEASE_DURATION_HOURS}h lease duration.`);
-})().catch(e => console.error("Fatal script error:", e));
+}
