@@ -77,6 +77,20 @@ const CONFIG = {
 };
 
 // ================================
+// MONITORING CONFIGURATION
+// ================================
+
+const MONITORING_CONFIG = {
+  INTERVAL_MS: 30000, // 30 seconds
+  PATCHING_STATE: 'Patching',
+  RUNNING_STATE: 'Running',
+  MONITORING_ACTIVE: false,
+  LAST_PATCHING_SERVERS: new Set(),
+  PATCHING_NOTIFIED_ENVIRONMENTS: new Set(), // Track environments already notified about patching
+  ENVIRONMENT_READY_NOTIFIED: new Set() // Track environments already notified as ready
+};
+
+// ================================
 // UTILITY CLASSES
 // ================================
 
@@ -615,6 +629,11 @@ class ServerManager {
 
     await Promise.allSettled(promises);
     console.log(`Completed enabling ${targets.length} server(s) with ${leaseDuration}h lease duration.`);
+    
+    // Check if environment is ready after power operations
+    const serverNames = EnvironmentManager.getServerNamesForEnvironment(selectedEnvironment);
+    console.log(`Content: Triggering environment ready check for "${selectedEnvironment}" with servers:`, serverNames);
+    EnvironmentReadyChecker.checkEnvironmentReady(serverNames, selectedEnvironment);
   }
 
   /**
@@ -839,6 +858,224 @@ class ServerManager {
 }
 
 /**
+ * Manager for server state monitoring and notifications
+ */
+class ServerStateMonitor {
+  /**
+   * Start monitoring server states every 30 seconds
+   */
+  static startMonitoring() {
+    if (MONITORING_CONFIG.MONITORING_ACTIVE) return;
+    
+    MONITORING_CONFIG.MONITORING_ACTIVE = true;
+    this.monitoringInterval = setInterval(() => {
+      this.checkServerStates();
+    }, MONITORING_CONFIG.INTERVAL_MS);
+  }
+  
+  /**
+   * Stop monitoring server states
+   */
+  static stopMonitoring() {
+    if (this.monitoringInterval) {
+      clearInterval(this.monitoringInterval);
+      MONITORING_CONFIG.MONITORING_ACTIVE = false;
+    }
+  }
+  
+  /**
+   * Check current server states and send notifications if needed
+   */
+  static checkServerStates() {
+    const selectedEnvironment = EnvironmentManager.getSelectedEnvironment();
+    if (!selectedEnvironment) return;
+    
+    const allowedServerNames = EnvironmentManager.getServerNamesForEnvironment(selectedEnvironment);
+    const patchingServers = this.getPatchingServers(allowedServerNames);
+    
+    // Check if any servers are in Patching state AND environment hasn't been notified yet
+    const hasNewPatchingServers = patchingServers.length > 0 && 
+      !MONITORING_CONFIG.PATCHING_NOTIFIED_ENVIRONMENTS.has(selectedEnvironment);
+    
+    if (hasNewPatchingServers) {
+      this.sendPatchingAlert(patchingServers, selectedEnvironment);
+      // Mark this environment as notified about patching
+      MONITORING_CONFIG.PATCHING_NOTIFIED_ENVIRONMENTS.add(selectedEnvironment);
+    }
+    
+    // Clean up notification tracking if no servers are patching anymore
+    if (patchingServers.length === 0 && 
+        MONITORING_CONFIG.PATCHING_NOTIFIED_ENVIRONMENTS.has(selectedEnvironment)) {
+      MONITORING_CONFIG.PATCHING_NOTIFIED_ENVIRONMENTS.delete(selectedEnvironment);
+    }
+    
+    MONITORING_CONFIG.LAST_PATCHING_SERVERS = new Set(patchingServers);
+  }
+  
+  /**
+   * Get list of servers in Patching state for allowed environment
+   * @param {string[]} allowedServerNames - Server names to check
+   * @returns {string[]} Array of server names in Patching state
+   */
+  static getPatchingServers(allowedServerNames) {
+    const patchingServers = [];
+    
+    // Find all table rows and check their state
+    const rows = document.querySelectorAll('tr[name]'); // Only rows with name attribute
+    
+    rows.forEach(row => {
+      const serverName = row.getAttribute('name');
+      if (serverName && allowedServerNames.includes(serverName)) {
+        // Look for state in the server-table-column-state column
+        const stateColumn = row.querySelector('td.server-table-column-state');
+        if (stateColumn) {
+          // Find the span.text element that contains the actual state
+          const stateSpan = stateColumn.querySelector('span.text');
+          if (stateSpan) {
+            const stateText = stateSpan.textContent.trim();
+            
+            if (stateText === MONITORING_CONFIG.PATCHING_STATE) {
+              patchingServers.push(serverName);
+            }
+          }
+        }
+      }
+    });
+    
+    return patchingServers;
+  }
+  
+  /**
+   * Send patching alert notification
+   * @param {string[]} servers - Array of server names in patching state
+   * @param {string} environmentName - Environment name
+   */
+  static sendPatchingAlert(servers, environmentName) {
+    const message = servers.length === 1 
+      ? `⚠️ Environment "${environmentName}": Server "${servers[0]}" is now Patching`
+      : `⚠️ Environment "${environmentName}": ${servers.length} servers are now Patching`;
+    
+    console.log('Content: Sending patching alert for:', environmentName, 'servers:', servers);
+    chrome.runtime.sendMessage({
+      action: 'showNotification',
+      data: {
+        message: message,
+        type: 'warning'
+      }
+    }, (response) => {
+      if (chrome.runtime.lastError) {
+        console.error('Content: Failed to send patching notification:', chrome.runtime.lastError);
+      } else {
+        console.log('Content: Patching notification sent successfully:', response);
+      }
+    });
+  }
+}
+
+/**
+ * Manager for environment ready notifications
+ */
+class EnvironmentReadyChecker {
+  /**
+   * Check if environment is ready (all servers running) and send notification
+   * @param {string[]} serverList - List of server names to check
+   * @param {string} environmentName - Environment name
+   */
+  static async checkEnvironmentReady(serverList, environmentName) {
+    console.log(`Content: Starting environment ready check for "${environmentName}" with servers:`, serverList);
+    
+    // Check if this environment was already notified as ready
+    if (MONITORING_CONFIG.ENVIRONMENT_READY_NOTIFIED.has(environmentName)) {
+      console.log(`Environment "${environmentName}" already notified as ready, skipping`);
+      return;
+    }
+    
+    // Wait a bit for UI to update after power operations
+    console.log('Content: Waiting 2 seconds for UI to update...');
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    
+    const checkInterval = setInterval(() => {
+      const runningCount = this.getRunningServerCount(serverList);
+      console.log(`Content: Environment "${environmentName}" check - ${runningCount}/${serverList.length} servers running`);
+      
+      if (runningCount === serverList.length) {
+        console.log(`Content: All servers running! Sending notification for "${environmentName}"`);
+        clearInterval(checkInterval);
+        this.sendEnvironmentReadyNotification(environmentName);
+        // Mark this environment as notified
+        MONITORING_CONFIG.ENVIRONMENT_READY_NOTIFIED.add(environmentName);
+      }
+    }, 3000); // Check every 3 seconds
+    
+    // Stop checking after 5 minutes
+    setTimeout(() => {
+      console.log(`Content: Timeout reached for environment "${environmentName}" ready check`);
+      clearInterval(checkInterval);
+    }, 300000);
+  }
+  
+  /**
+   * Get count of servers in Running state
+   * @param {string[]} serverList - List of server names to check
+   * @returns {number} Count of running servers
+   */
+  static getRunningServerCount(serverList) {
+    let runningCount = 0;
+    
+    // Find all table rows and check their state
+    const rows = document.querySelectorAll('tr[name]'); // Only rows with name attribute
+    
+    rows.forEach(row => {
+      const serverName = row.getAttribute('name');
+      if (serverName && serverList.includes(serverName)) {
+        // Look for state in the server-table-column-state column
+        const stateColumn = row.querySelector('td.server-table-column-state');
+        if (stateColumn) {
+          // Find the span.text element that contains the actual state
+          const stateSpan = stateColumn.querySelector('span.text');
+          if (stateSpan) {
+            const stateText = stateSpan.textContent.trim();
+            console.log(`Content: Server "${serverName}" state: "${stateText}"`);
+            
+            if (stateText === MONITORING_CONFIG.RUNNING_STATE) {
+              runningCount++;
+            }
+          } else {
+            console.log(`Content: Server "${serverName}" - no span.text found in state column`);
+          }
+        } else {
+          console.log(`Content: Server "${serverName}" - no state column found`);
+        }
+      }
+    });
+    
+    console.log(`Content: Found ${runningCount}/${serverList.length} running servers`);
+    return runningCount;
+  }
+  
+  /**
+   * Send environment ready notification
+   * @param {string} environmentName - Environment name
+   */
+  static sendEnvironmentReadyNotification(environmentName) {
+    console.log('Content: Sending environment ready notification for:', environmentName);
+    chrome.runtime.sendMessage({
+      action: 'showNotification',
+      data: {
+        message: `✅ Environment "${environmentName}" is ready for work!`,
+        type: 'success'
+      }
+    }, (response) => {
+      if (chrome.runtime.lastError) {
+        console.error('Content: Failed to send notification message:', chrome.runtime.lastError);
+      } else {
+        console.log('Content: Notification message sent successfully:', response);
+      }
+    });
+  }
+}
+
+/**
  * Event handler manager for monitoring environment input changes
  */
 class EventManager {
@@ -864,6 +1101,11 @@ class EventManager {
 
     // Update buttons when dropdown selection changes
     environmentInput.addEventListener('change', () => {
+      // Clear environment ready notifications when environment changes
+      MONITORING_CONFIG.ENVIRONMENT_READY_NOTIFIED.clear();
+      // Clear patching notifications for fresh start
+      MONITORING_CONFIG.PATCHING_NOTIFIED_ENVIRONMENTS.clear();
+      
       setTimeout(() => UIManager.createActionButtons(), CONFIG.INPUT_CHANGE_DELAY);
     });
 
@@ -888,11 +1130,17 @@ class CutterExtension {
       // Wait for DOM to be ready, then setup monitoring
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', () => {
-          setTimeout(() => EventManager.setupEnvironmentMonitoring(), CONFIG.DOM_READY_DELAY);
+          setTimeout(() => {
+            EventManager.setupEnvironmentMonitoring();
+            ServerStateMonitor.startMonitoring();
+          }, CONFIG.DOM_READY_DELAY);
         });
       } else {
         // DOM is already ready
-        setTimeout(() => EventManager.setupEnvironmentMonitoring(), CONFIG.DOM_READY_DELAY);
+        setTimeout(() => {
+          EventManager.setupEnvironmentMonitoring();
+          ServerStateMonitor.startMonitoring();
+        }, CONFIG.DOM_READY_DELAY);
       }
     } catch (error) {
       console.error("Fatal Cutter Extension error:", error);
