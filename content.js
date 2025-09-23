@@ -82,7 +82,7 @@ const CONFIG = {
 
 const MONITORING_CONFIG = {
   INTERVAL_MS: 30000, // 30 seconds
-  PATCHING_STATE: 'Patching',
+  PATCHING_STATE: 'Stopped',
   RUNNING_STATE: 'Running',
   MONITORING_ACTIVE: false,
   LAST_PATCHING_SERVERS: new Set(),
