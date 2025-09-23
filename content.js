@@ -82,7 +82,7 @@ const CONFIG = {
 
 const MONITORING_CONFIG = {
   INTERVAL_MS: 30000, // 30 seconds
-  PATCHING_STATE: 'Stopped',
+  PATCHING_STATE: 'Stopped', // for testing
   // PATCHING_STATE: 'Patching',
   RUNNING_STATE: 'Running',
   MONITORING_ACTIVE: true,
@@ -865,9 +865,9 @@ class ServerStateMonitor {
    * Start monitoring server states every 30 seconds
    */
   static startMonitoring() {
-    if (MONITORING_CONFIG.MONITORING_ACTIVE) return;
+    // Don't start monitoring if it's disabled in config
+    if (!MONITORING_CONFIG.MONITORING_ACTIVE) return;
     
-    MONITORING_CONFIG.MONITORING_ACTIVE = true;
     this.monitoringInterval = setInterval(() => {
       this.checkServerStates();
     }, MONITORING_CONFIG.INTERVAL_MS);
@@ -887,6 +887,9 @@ class ServerStateMonitor {
    * Check current server states and send notifications if needed
    */
   static checkServerStates() {
+    // Don't check if monitoring is disabled
+    if (!MONITORING_CONFIG.MONITORING_ACTIVE) return;
+    
     const selectedEnvironment = EnvironmentManager.getSelectedEnvironment();
     if (!selectedEnvironment) return;
     
@@ -980,6 +983,9 @@ class EnvironmentReadyChecker {
    * @param {string} environmentName - Environment name
    */
   static async checkEnvironmentReady(serverList, environmentName) {
+    // Don't check if monitoring is disabled
+    if (!MONITORING_CONFIG.MONITORING_ACTIVE) return;
+    
     // Check if this environment was already notified as ready
     if (MONITORING_CONFIG.ENVIRONMENT_READY_NOTIFIED.has(environmentName)) {
       return;
