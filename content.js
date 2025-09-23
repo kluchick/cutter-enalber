@@ -82,8 +82,8 @@ const CONFIG = {
 
 const MONITORING_CONFIG = {
   INTERVAL_MS: 30000, // 30 seconds
-  PATCHING_STATE: 'Stopped', // for testing
-  // PATCHING_STATE: 'Patching',
+  // PATCHING_STATE: 'Stopped', // for testing
+  PATCHING_STATE: 'Patching',
   RUNNING_STATE: 'Running',
   MONITORING_ACTIVE: true,
   LAST_PATCHING_SERVERS: new Set(),
@@ -150,13 +150,13 @@ class EnvironmentParser {
   static parseEnvironmentsObject(jsObjectStr) {
     try {
       // First try the regex fallback method as it's more reliable for JavaScript objects
-      const fallbackResult = this.parseEnvironmentsFallback(jsObjectStr);
+      const fallbackResult = EnvironmentParser.parseEnvironmentsFallback(jsObjectStr);
       if (fallbackResult && Object.keys(fallbackResult).length > 0) {
         return fallbackResult;
       }
       
       // If fallback fails, try JSON conversion approach
-      return this.attemptJsonConversion(jsObjectStr);
+      return EnvironmentParser.attemptJsonConversion(jsObjectStr);
       
     } catch (error) {
       console.warn('All parsing methods failed for environments object:', error);
@@ -228,7 +228,7 @@ class EnvironmentParser {
           const serversStr = match[2];
           
           if (envName && serversStr) {
-            const servers = this.extractServerNames(serversStr);
+            const servers = EnvironmentParser.extractServerNames(serversStr);
             if (servers.length > 0) {
               environments[envName] = servers;
             }
@@ -318,7 +318,7 @@ class EnvironmentManager {
       let envObj = window.environments;
       
       if (!envObj || Object.keys(envObj).length === 0) {
-        envObj = this.extractEnvironmentsFromScripts();
+        envObj = EnvironmentManager.extractEnvironmentsFromScripts();
       }
       
       return envObj || {};
@@ -338,7 +338,7 @@ class EnvironmentManager {
     for (const script of scripts) {
       const content = script.textContent || script.innerHTML;
       if (content.includes('const environments = {')) {
-        const envObj = this.parseEnvironmentFromScript(content);
+        const envObj = EnvironmentManager.parseEnvironmentFromScript(content);
         if (envObj && Object.keys(envObj).length > 0) {
           return envObj;
         }
@@ -373,7 +373,7 @@ class EnvironmentManager {
    * @returns {string[]} Array of server names
    */
   static getServerNamesForEnvironment(environmentName) {
-    const environments = this.getEnvironmentsObject();
+    const environments = EnvironmentManager.getEnvironmentsObject();
     
     // Check if exact match exists
     if (environments[environmentName]) {
@@ -868,8 +868,8 @@ class ServerStateMonitor {
     // Don't start monitoring if it's disabled in config
     if (!MONITORING_CONFIG.MONITORING_ACTIVE) return;
     
-    this.monitoringInterval = setInterval(() => {
-      this.checkServerStates();
+    ServerStateMonitor.monitoringInterval = setInterval(() => {
+      ServerStateMonitor.checkServerStates();
     }, MONITORING_CONFIG.INTERVAL_MS);
   }
   
@@ -877,8 +877,8 @@ class ServerStateMonitor {
    * Stop monitoring server states
    */
   static stopMonitoring() {
-    if (this.monitoringInterval) {
-      clearInterval(this.monitoringInterval);
+    if (ServerStateMonitor.monitoringInterval) {
+      clearInterval(ServerStateMonitor.monitoringInterval);
       MONITORING_CONFIG.MONITORING_ACTIVE = false;
     }
   }
@@ -894,14 +894,14 @@ class ServerStateMonitor {
     if (!selectedEnvironment) return;
     
     const allowedServerNames = EnvironmentManager.getServerNamesForEnvironment(selectedEnvironment);
-    const patchingServers = this.getPatchingServers(allowedServerNames);
+    const patchingServers = ServerStateMonitor.getPatchingServers(allowedServerNames);
     
     // Check if any servers are in Patching state AND environment hasn't been notified yet
     const hasNewPatchingServers = patchingServers.length > 0 && 
       !MONITORING_CONFIG.PATCHING_NOTIFIED_ENVIRONMENTS.has(selectedEnvironment);
     
     if (hasNewPatchingServers) {
-      this.sendPatchingAlert(patchingServers, selectedEnvironment);
+      ServerStateMonitor.sendPatchingAlert(patchingServers, selectedEnvironment);
       // Mark this environment as notified about patching
       MONITORING_CONFIG.PATCHING_NOTIFIED_ENVIRONMENTS.add(selectedEnvironment);
     }
@@ -995,12 +995,12 @@ class EnvironmentReadyChecker {
     await new Promise(resolve => setTimeout(resolve, 2000));
     
     const checkInterval = setInterval(() => {
-      const runningCount = this.getRunningServerCount(serverList);
+      const runningCount = EnvironmentReadyChecker.getRunningServerCount(serverList);
       
       if (runningCount === serverList.length) {
         console.log(`Content: All servers running! Sending notification for "${environmentName}"`);
         clearInterval(checkInterval);
-        this.sendEnvironmentReadyNotification(environmentName);
+        EnvironmentReadyChecker.sendEnvironmentReadyNotification(environmentName);
         // Mark this environment as notified
         MONITORING_CONFIG.ENVIRONMENT_READY_NOTIFIED.add(environmentName);
       }
