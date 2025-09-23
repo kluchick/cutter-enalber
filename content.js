@@ -83,8 +83,9 @@ const CONFIG = {
 const MONITORING_CONFIG = {
   INTERVAL_MS: 30000, // 30 seconds
   PATCHING_STATE: 'Stopped',
+  // PATCHING_STATE: 'Patching',
   RUNNING_STATE: 'Running',
-  MONITORING_ACTIVE: false,
+  MONITORING_ACTIVE: true,
   LAST_PATCHING_SERVERS: new Set(),
   PATCHING_NOTIFIED_ENVIRONMENTS: new Set(), // Track environments already notified about patching
   ENVIRONMENT_READY_NOTIFIED: new Set() // Track environments already notified as ready
@@ -632,7 +633,6 @@ class ServerManager {
     
     // Check if environment is ready after power operations
     const serverNames = EnvironmentManager.getServerNamesForEnvironment(selectedEnvironment);
-    console.log(`Content: Triggering environment ready check for "${selectedEnvironment}" with servers:`, serverNames);
     EnvironmentReadyChecker.checkEnvironmentReady(serverNames, selectedEnvironment);
   }
 
@@ -964,9 +964,7 @@ class ServerStateMonitor {
       }
     }, (response) => {
       if (chrome.runtime.lastError) {
-        console.error('Content: Failed to send patching notification:', chrome.runtime.lastError);
-      } else {
-        console.log('Content: Patching notification sent successfully:', response);
+        console.error('Failed to send patching notification:', chrome.runtime.lastError);
       }
     });
   }
@@ -982,21 +980,16 @@ class EnvironmentReadyChecker {
    * @param {string} environmentName - Environment name
    */
   static async checkEnvironmentReady(serverList, environmentName) {
-    console.log(`Content: Starting environment ready check for "${environmentName}" with servers:`, serverList);
-    
     // Check if this environment was already notified as ready
     if (MONITORING_CONFIG.ENVIRONMENT_READY_NOTIFIED.has(environmentName)) {
-      console.log(`Environment "${environmentName}" already notified as ready, skipping`);
       return;
     }
     
     // Wait a bit for UI to update after power operations
-    console.log('Content: Waiting 2 seconds for UI to update...');
     await new Promise(resolve => setTimeout(resolve, 2000));
     
     const checkInterval = setInterval(() => {
       const runningCount = this.getRunningServerCount(serverList);
-      console.log(`Content: Environment "${environmentName}" check - ${runningCount}/${serverList.length} servers running`);
       
       if (runningCount === serverList.length) {
         console.log(`Content: All servers running! Sending notification for "${environmentName}"`);
@@ -1009,7 +1002,6 @@ class EnvironmentReadyChecker {
     
     // Stop checking after 5 minutes
     setTimeout(() => {
-      console.log(`Content: Timeout reached for environment "${environmentName}" ready check`);
       clearInterval(checkInterval);
     }, 300000);
   }
@@ -1035,21 +1027,15 @@ class EnvironmentReadyChecker {
           const stateSpan = stateColumn.querySelector('span.text');
           if (stateSpan) {
             const stateText = stateSpan.textContent.trim();
-            console.log(`Content: Server "${serverName}" state: "${stateText}"`);
             
             if (stateText === MONITORING_CONFIG.RUNNING_STATE) {
               runningCount++;
             }
-          } else {
-            console.log(`Content: Server "${serverName}" - no span.text found in state column`);
           }
-        } else {
-          console.log(`Content: Server "${serverName}" - no state column found`);
         }
       }
     });
     
-    console.log(`Content: Found ${runningCount}/${serverList.length} running servers`);
     return runningCount;
   }
   
@@ -1058,7 +1044,6 @@ class EnvironmentReadyChecker {
    * @param {string} environmentName - Environment name
    */
   static sendEnvironmentReadyNotification(environmentName) {
-    console.log('Content: Sending environment ready notification for:', environmentName);
     chrome.runtime.sendMessage({
       action: 'showNotification',
       data: {
@@ -1067,9 +1052,7 @@ class EnvironmentReadyChecker {
       }
     }, (response) => {
       if (chrome.runtime.lastError) {
-        console.error('Content: Failed to send notification message:', chrome.runtime.lastError);
-      } else {
-        console.log('Content: Notification message sent successfully:', response);
+        console.error('Failed to send notification message:', chrome.runtime.lastError);
       }
     });
   }
