@@ -53,6 +53,14 @@ const CONFIG = {
     POWER_OFF_BUTTON: 'button-power-off',
     SERVER_ROW: 'server-row'
   },
+
+  // Server Exclusion Rules
+  EXCLUDED_SERVERS: [
+    // Add full server names that should be ignored by bulk actions, e.g.:
+    'perf2-spn1-w',
+    'perf2-spn3-w',  
+    'tcb-perf2-oracledb'
+  ],
   
   // Button Styles
   STYLES: {
@@ -75,6 +83,12 @@ const CONFIG = {
     }
   }
 };
+
+const EXCLUDED_SERVERS_SET = new Set(
+  (CONFIG.EXCLUDED_SERVERS || [])
+    .map(name => typeof name === 'string' ? name.trim().toLowerCase() : '')
+    .filter(Boolean)
+);
 
 // ================================
 // MONITORING CONFIGURATION
@@ -134,6 +148,18 @@ class Utils {
     return Number.isInteger(duration) && 
            duration >= CONFIG.MIN_LEASE_HOURS && 
            duration <= CONFIG.MAX_LEASE_HOURS;
+  }
+
+  /**
+   * Check if server is excluded from bulk actions
+   * @param {string} serverName - Server name to check
+   * @returns {boolean} True if server should be ignored
+   */
+  static isServerExcluded(serverName) {
+    if (!serverName) {
+      return false;
+    }
+    return EXCLUDED_SERVERS_SET.has(serverName.trim().toLowerCase());
   }
 
 }
@@ -377,9 +403,17 @@ class EnvironmentManager {
     
     // Check if exact match exists
     if (environments[environmentName]) {
-      return environments[environmentName];
+      const originalServers = environments[environmentName];
+      const filteredServers = originalServers.filter(server => !Utils.isServerExcluded(server));
+
+      if (filteredServers.length < originalServers.length) {
+        const skipped = originalServers.filter(server => Utils.isServerExcluded(server));
+        console.log(`Skipping excluded server(s) in "${environmentName}": ${skipped.join(', ')}`);
+      }
+
+      return filteredServers;
     }
-    
+
     console.log(`Environment "${environmentName}" not found.`);
     return [];
   }
@@ -988,6 +1022,10 @@ class EnvironmentReadyChecker {
     
     // Check if this environment was already notified as ready
     if (MONITORING_CONFIG.ENVIRONMENT_READY_NOTIFIED.has(environmentName)) {
+      return;
+    }
+
+    if (!Array.isArray(serverList) || serverList.length === 0) {
       return;
     }
     

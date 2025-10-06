@@ -100,8 +100,30 @@ const CONFIG = {
   // UI Configuration
   DOM_READY_DELAY: 500,       // Page load wait time
   INPUT_CHANGE_DELAY: 100,    // Input debounce delay
+  
+  // Server Exclusion Rules
+  EXCLUDED_SERVERS: [
+    // 'perf2-spn1-w',
+    // 'tcb-perf2-oracledb'
+  ]
 };
 ```
+
+### Excluding Specific Servers from Bulk Actions
+
+If certain Cutter hosts must never be touched by "Start All" or "Stop All" buttons, list their full names in `CONFIG.EXCLUDED_SERVERS` inside `content.js`. Any server whose name appears in this array is ignored by bulk operations, monitoring alerts, and readiness notifications.
+
+```javascript
+const CONFIG = {
+  // ...other settings...
+  EXCLUDED_SERVERS: [
+    'perf2-spn1-w',
+    'tcb-perf2-oracledb'
+  ]
+};
+```
+
+> ℹ️ Matching is case-insensitive and based on the row `name` attribute. Remove a hostname from the array to re-enable bulk management for that server.
 
 
 ## Troubleshooting
